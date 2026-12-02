@@ -12,7 +12,7 @@ use core::{ptr, slice};
 use mirui::types::{Fixed, Fixed64};
 use mirui_sprite_stack::{
     PreparedSpriteStack, SparseLevel, StackSample,
-    raster::{Frame, Projection, SceneCanvas, Workspace, sprites::{ProjectedStack, StackTransform}},
+    raster::{Frame, Projection, SceneCanvas, SolidStack, Workspace, sprites::{ProjectedStack, StackTransform}},
 };
 
 #[cfg(target_os = "none")]
@@ -162,13 +162,14 @@ fn draw_stack(
     samples: &mut Vec<StackSample>,
     model: &Model<'_>,
     object: &Object,
-    camera: &Projection, fog: Option<scene::Fog>,
+    camera: &Projection, fog: Option<scene::Fog>, closed: bool,
 ) -> Option<()> {
     samples.clear();
     samples.extend(model.samples.iter().map(|&[x, y, color]| StackSample { x, y, color }));
     let layers = usize::from(model.extent[2]);
     let level = [SparseLevel::new(1, &model.offsets[..=layers], samples)?];
-    let stack = PreparedSpriteStack::new(model.extent, model.pivot, model.spacing, model.palette, &level)?;
+    let palette = if closed { &model.palette[..model.palette.len() - 1] } else { model.palette };
+    let stack = PreparedSpriteStack::new(model.extent, model.pivot, model.spacing, palette, &level)?;
     let transform = StackTransform {
         origin: object.origin_q8.map(q8),
         axes: object.axes_q8.map(|axis| axis.map(q8)),
@@ -177,6 +178,17 @@ fn draw_stack(
         depth_radius: Fixed::from_int(i32::from(model.extent[1])) * q8(object.scale_q8),
     };
     let amount = fog.map_or(0, |fog| fog.at(transform.origin[1]));
+    if closed {
+        // The orthographic path below uses affine faces. Perspective uses
+        // Mirui's clipped closed faces and the same depth buffer as the walls.
+        let occupancy_bytes = usize::from(model.extent[1]) * layers * size_of::<u64>();
+        let solid = SolidStack::new(&stack, occupancy_bytes).ok()?;
+        solid.draw(tile, camera, &transform, |rgba, _| {
+            let color = u32::from_le_bytes(rgba);
+            fog.map_or(color, |fog| fog.shade(color, amount))
+        });
+        return Some(());
+    }
     if let Some(projected) = ProjectedStack::<MAX_LAYERS>::new(
         &stack, transform, camera, Fixed::from_int(3), |_, _| Some(Fixed::ZERO),
     ) {
@@ -208,10 +220,11 @@ fn draw_objects_shaded(
         { return None; }
         let model = Model::read(unsafe { slice::from_raw_parts(object.model, object.model_bytes) })?;
         budget = budget.checked_sub(model.samples.len())?;
-        if camera.perspective.is_zero() && model.palette.last() == Some(&solid::PALETTE_TAG) {
+        let closed = model.palette.last() == Some(&solid::PALETTE_TAG);
+        if camera.perspective.is_zero() && closed {
             solid::draw(tile, &mut scratch.solid_rows, &model, object, camera, fog, &mut face_budget)?;
         } else {
-            draw_stack(tile, &mut scratch.samples, &model, object, camera, fog)?;
+            draw_stack(tile, &mut scratch.samples, &model, object, camera, fog, closed)?;
         }
     }
     Some(())

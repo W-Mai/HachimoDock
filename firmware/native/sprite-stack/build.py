@@ -14,7 +14,7 @@ import tempfile
 
 
 UPSTREAM = "https://github.com/W-Mai/mirui.git"
-REVISION = "3329cbcad1592a3da4d29419414f2da1736dda58"
+REVISION = "b54e9fbe7b14eb4cefc006a2c995ccda36250d83"
 TARGET = "riscv32imafc-unknown-none-elf"
 TOOLCHAIN = os.environ.get("PETUI_MIRUI_TOOLCHAIN", "1.97.0")
 NATIVE = Path(__file__).resolve().parent
